@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package protocol.v1;
+
+option go_package = "grpc-protocol-demo/internal/pb;pb";
+
+// MessageType 定义业务消息类型，用于服务端按类型解析和路由。
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  MESSAGE_TYPE_HEARTBEAT = 1; // 心跳消息，用于检测连接是否存活。
+  MESSAGE_TYPE_REQUEST = 2;   // 普通请求消息。
+  MESSAGE_TYPE_RESPONSE = 3;  // 普通响应消息。
+  MESSAGE_TYPE_ERROR = 4;     // 错误响应消息。
+}
+
+// CompressionType 定义协议压缩方式，客户端和服务端按该字段解压 payload。
+enum CompressionType {
+  COMPRESSION_TYPE_NONE = 0;
+  COMPRESSION_TYPE_GZIP = 1;   // gzip 压缩，压缩率高。
+  COMPRESSION_TYPE_SNAPPY = 2; // snappy 压缩，吞吐更高。
+}
+
+// Envelope 是每个请求/响应的协议信封，负责 ReqID、TraceID、版本、魔数、CRC 等元信息。
+message Envelope {
+  uint32 magic = 1;                 // 魔数校验，快速识别非法包或错误协议。
+  uint32 version = 2;               // 版本校验，用于协议升级时拒绝不兼容请求。
+  MessageType type = 3;             // 消息类型，区分心跳、请求、响应、错误。
+  string req_id = 4;                // 请求响应 ReqID 映射，客户端用它匹配异步响应。
+  string trace_id = 5;              // 链路追踪 TraceID，跨服务串联日志和指标。
+  CompressionType compression = 6;  // 协议压缩方式，支持 none/gzip/snappy。
+  bytes payload = 7;                // Protobuf 序列化后的业务载荷。
+  uint32 crc32 = 8;                 // CRC32 校验，检测包体被篡改或传输损坏。
+}
+
+// BatchRequest 批量承载多个协议包，满足批量生产协议和高吞吐调用。
+message BatchRequest {
+  repeated Envelope items = 1; // 批量请求包列表。
+}
+
+// BatchResponse 与 BatchRequest 一一映射，按 ReqID 返回每个请求的处理结果。
+message BatchResponse {
+  repeated Envelope items = 1; // 批量响应包列表。
+}
+
+// BusinessPayload 是示例业务载荷，真实项目可替换为自己的业务 proto。
+message BusinessPayload {
+  string operation = 1; // 操作名。
+  bytes data = 2;      // 业务数据。
+}
+
+// ErrorPayload 是标准错误响应载荷。
+message ErrorPayload {
+  uint32 code = 1;     // 错误码。
+  string message = 2;  // 错误信息。
+}
+
+// ProtocolGateway 使用 gRPC 承载自定义协议信封。
+service ProtocolGateway {
+  // ProcessBatch 支持客户端批量调用，服务端并发解析和处理。
+  rpc ProcessBatch(BatchRequest) returns (BatchResponse);
+
+  // Heartbeat 用于客户端主动心跳。
+  rpc Heartbeat(Envelope) returns (Envelope);
+}
